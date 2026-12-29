@@ -34,14 +34,17 @@ class LoggerTest extends DokuWikiTest
         $_SERVER['HTTP_USER_AGENT'] = self::USER_AGENT;
 
         // Set up session data that Logger expects
-        $_SESSION[DOKU_COOKIE]['statistics']['uid'] = self::USER_ID;
-        $_SESSION[DOKU_COOKIE]['statistics']['id'] = self::SESSION_ID;
+        $session = $this->helper->getSession();
+        $session->set('uid', self::USER_ID);
+        $session->set('id', self::SESSION_ID);
     }
 
     public function tearDown(): void
     {
         unset($_SERVER['HTTP_USER_AGENT']);
-        unset($_SESSION[DOKU_COOKIE]['statistics']);
+        $session = $this->helper->getSession();
+        $session->set('uid', null);
+        $session->set('id', null);
         parent::tearDown();
     }
 

@@ -53,34 +53,44 @@ class action_plugin_statistics extends ActionPlugin
     {
         global $INPUT;
 
-        // load session data
-        $session = $_SESSION[DOKU_COOKIE]['statistics'] ?? [];
-
-        // reset if session is too old
-        if (time() - ($session['time'] ?? 0) > 60 * 15) {
-            $session = [];
-        }
-        // reset if user agent changed
-        if ($INPUT->server->str('HTTP_USER_AGENT') != ($session['user_agent'] ?? '')) {
-            $session = [];
+        if (!defined('NOSESSION') && headers_sent() && session_status() !== PHP_SESSION_ACTIVE) {
+            return;
         }
 
-        // update session data
-        $session['time'] = time();
-        $session['user_agent'] = $INPUT->server->str('HTTP_USER_AGENT');
-        $session['uid'] = get_doku_pref('plgstats', bin2hex(random_bytes(16)));
-        if (!isset($session['id'])) {
+        $session = $this->getSession();
+        $userAgent = $INPUT->server->str('HTTP_USER_AGENT');
+        $now = time();
+
+        // load session id, reset if session is too old or user agent changed
+        $id = $session->get('id');
+        if ($now - (int)$session->get('time', 0) > 60 * 15) {
+            $id = null;
+        }
+        if ($userAgent != $session->get('user_agent', '')) {
+            $id = null;
+        }
+
+        $uid = get_doku_pref('plgstats', bin2hex(random_bytes(16)));
+        if ($id === null) {
             // generate a new session id if not set
-            $session['id'] = bin2hex(random_bytes(16));
+            $id = bin2hex(random_bytes(16));
         }
 
         // store session and cookie data
-        $_SESSION[DOKU_COOKIE]['statistics'] = $session;
+        $opened = $session->open();
+        try {
+            $session->set('time', $now);
+            $session->set('user_agent', $userAgent);
+            $session->set('uid', $uid);
+            $session->set('id', $id);
+        } finally {
+            if ($opened) $session->close();
+        }
 
         // Workaround for dokuwiki/dokuwiki#4544
         $old = get_doku_pref('plgstats', false);
-        if ($old !== $session['uid']) {
-            set_doku_pref('plgstats', $session['uid']);
+        if ($old !== $uid) {
+            set_doku_pref('plgstats', $uid);
         }
     }
 

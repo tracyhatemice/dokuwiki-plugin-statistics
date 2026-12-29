@@ -11,11 +11,12 @@
  */
 use dokuwiki\plugin\statistics\IgnoreException;
 use dokuwiki\ErrorHandler;
+use dokuwiki\Session;
 
 if (!defined('DOKU_INC')) define('DOKU_INC', realpath(__DIR__ . '/../../../') . '/');
 define('DOKU_DISABLE_GZIP_OUTPUT', 1);
 require_once(DOKU_INC . 'inc/init.php');
-session_write_close();
+Session::getInstance()->close();
 
 global $INPUT;
 

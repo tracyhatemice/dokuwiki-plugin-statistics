@@ -129,13 +129,14 @@ class Logger
      */
     protected function getUID(): string
     {
-        if (!isset($_SESSION[DOKU_COOKIE]['statistics']['uid'])) {
+        $uid = $this->hlp->getSession()->get('uid');
+        if ($uid === null) {
             // when there is no session UID set, we assume this was deliberate and we simply abort all logging
             // @todo we may later make UID generation optional
             throw new IgnoreException('No user ID found');
         }
 
-        return $_SESSION[DOKU_COOKIE]['statistics']['uid'];
+        return $uid;
     }
 
     /**
@@ -146,12 +147,13 @@ class Logger
      */
     protected function getSession(): string
     {
-        if (!isset($_SESSION[DOKU_COOKIE]['statistics']['id'])) {
+        $id = $this->hlp->getSession()->get('id');
+        if ($id === null) {
             // when there is no session ID set, we assume this was deliberate and we simply abort all logging
             throw new IgnoreException('No session ID found');
         }
 
-        return $_SESSION[DOKU_COOKIE]['statistics']['id'];
+        return $id;
     }
 
     // endregion
