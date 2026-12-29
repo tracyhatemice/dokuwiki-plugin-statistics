@@ -144,7 +144,7 @@ class admin_plugin_statistics extends AdminPlugin
         $this->opt = preg_replace('/[^a-z]+/', '', $INPUT->str('opt'));
         if (!isset($this->allowedpages[$this->opt])) $this->opt = 'dashboard';
 
-        $this->start = $INPUT->int('s');
+        $this->start = max(0, $INPUT->int('s'));
         foreach (self::AUDIT_PARAMS as $key => $param) {
             $this->filters[$key] = $INPUT->str($param);
         }
@@ -156,12 +156,19 @@ class admin_plugin_statistics extends AdminPlugin
      */
     public function setTimeframe($from, $to)
     {
-        // swap if wrong order
-        if ($from > $to) [$from, $to] = [$to, $from];
+        $query = $this->hlp->getQuery();
+        $query->setTimeFrame((string)$from, (string)$to);
+        $normFrom = $query->getFromDate();
+        $normTo = $query->getToDate();
 
-        $this->hlp->getQuery()->setTimeFrame($from, $to);
-        $this->from = $from;
-        $this->to = $to;
+        // swap if wrong order
+        if ($normFrom > $normTo) {
+            [$normFrom, $normTo] = [$normTo, $normFrom];
+            $query->setTimeFrame($normFrom, $normTo);
+        }
+
+        $this->from = $normFrom;
+        $this->to = $normTo;
     }
 
     /**
@@ -241,9 +248,13 @@ class admin_plugin_statistics extends AdminPlugin
 
                 foreach (array_keys($info) as $page) {
                     $toc[] = html_mktocitem(
-                        '?do=admin&amp;page=statistics&amp;opt=' . $page .
-                        '&amp;f=' . $this->from .
-                        '&amp;t=' . $this->to,
+                        '?' . buildURLparams([
+                            'do' => 'admin',
+                            'page' => 'statistics',
+                            'opt' => $page,
+                            'f' => $this->from,
+                            't' => $this->to,
+                        ]),
                         $this->getLang($page),
                         2,
                         ''
@@ -251,9 +262,13 @@ class admin_plugin_statistics extends AdminPlugin
                 }
             } else {
                 $toc[] = html_mktocitem(
-                    '?do=admin&amp;page=statistics&amp;opt=' . $key .
-                    '&amp;f=' . $this->from .
-                    '&amp;t=' . $this->to,
+                    '?' . buildURLparams([
+                        'do' => 'admin',
+                        'page' => 'statistics',
+                        'opt' => $key,
+                        'f' => $this->from,
+                        't' => $this->to,
+                    ]),
                     $this->getLang($key),
                     1,
                     ''
@@ -317,8 +332,8 @@ class admin_plugin_statistics extends AdminPlugin
             if ($name === 'f' || $name === 't') continue;
             echo '<input type="hidden" name="' . hsc($name) . '" value="' . hsc($value) . '" />';
         }
-        echo '<input type="date" name="f" value="' . $this->from . '" class="edit" />';
-        echo '<input type="date" name="t" value="' . $this->to . '" class="edit" />';
+        echo '<input type="date" name="f" value="' . hsc($this->from) . '" class="edit" />';
+        echo '<input type="date" name="t" value="' . hsc($this->to) . '" class="edit" />';
         echo '<input type="submit" value="go" class="button" />';
         echo '</form>';
 
@@ -515,6 +530,7 @@ class admin_plugin_statistics extends AdminPlugin
             [
                 'lbl' => 'dash_audit_topusers',
                 'query' => 'auditusers',
+                'args' => [false],
                 'opt' => 'auditusers',
                 'cols' => ['audituser', 'cnt'],
             ],
@@ -534,7 +550,7 @@ class admin_plugin_statistics extends AdminPlugin
 
             echo '<div>';
             echo '<h2>' . $this->getLang($table['lbl']) . '</h2>';
-            $result = array_slice(call_user_func([$query, $table['query']]), 0, 10);
+            $result = array_slice(call_user_func_array([$query, $table['query']], $table['args'] ?? []), 0, 10);
             if ($table['cols']) {
                 $result = array_map(static fn($row) => array_intersect_key($row, array_flip($table['cols'])), $result);
             }
@@ -769,14 +785,22 @@ class admin_plugin_statistics extends AdminPlugin
                 } elseif ($k == 'filesize') {
                     echo filesize_h($v);
                 } elseif ($k == 'url') {
-                    $url = hsc($v);
-                    $url = preg_replace('/^https?:\/\/(www\.)?/', '', $url);
-                    if (strlen($url) > 45) {
-                        $url = substr($url, 0, 30) . ' &hellip; ' . substr($url, -15);
+                    $rawUrl = (string)$v;
+                    $display = preg_replace('/^https?:\/\/(www\.)?/i', '', $rawUrl);
+                    if (mb_strlen($display, 'UTF-8') > 45) {
+                        $label = hsc(mb_substr($display, 0, 30, 'UTF-8'))
+                            . ' &hellip; '
+                            . hsc(mb_substr($display, -15, null, 'UTF-8'));
+                    } else {
+                        $label = hsc($display);
                     }
-                    echo '<a href="' . $v . '" class="urlextern">';
-                    echo $url;
-                    echo '</a>';
+                    if (\dokuwiki\plugin\statistics\Logger::isAllowedHttpUrl($rawUrl)) {
+                        echo '<a href="' . hsc($rawUrl) . '" class="urlextern" rel="noopener noreferrer">';
+                        echo $label;
+                        echo '</a>';
+                    } else {
+                        echo $label;
+                    }
                 } elseif ($k == 'audituser') {
                     if ($v === Query::ANONYMOUS) {
                         echo hsc($v);

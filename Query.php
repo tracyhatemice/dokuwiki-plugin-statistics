@@ -57,6 +57,22 @@ class Query
     }
 
     /**
+     * Return the normalized start date (YYYY-MM-DD)
+     */
+    public function getFromDate(): string
+    {
+        return substr($this->from, 0, 10);
+    }
+
+    /**
+     * Return the normalized end date (YYYY-MM-DD)
+     */
+    public function getToDate(): string
+    {
+        return substr($this->to, 0, 10);
+    }
+
+    /**
      * Force configured timezone.
      * This is useful if you cannot set localtime on the server.
      *
@@ -850,11 +866,41 @@ class Query
      * Audit events per user, with what, from where and when
      *
      * The topactions column lists the user's three most frequent actions as "action count".
+     *
+     * @param bool $withTopActions Include correlated top-3 actions breakdown per user
      */
-    public function auditusers(): array
+    public function auditusers(bool $withTopActions = true): array
     {
         $anonymous = self::ANONYMOUS;
-        $sql = "SELECT CASE WHEN U.user = '' THEN '$anonymous' ELSE U.user END as audituser,
+        $inner = "SELECT A.user as user,
+                         CASE WHEN A.user = '' THEN '$anonymous' ELSE A.user END as audituser,
+                         COUNT(*) as cnt,
+                         COUNT(DISTINCT A.action) as actions,
+                         COUNT(DISTINCT NULLIF(A.ip, '')) as ips,
+                         COUNT(DISTINCT A.facility) as facilities,
+                         DATETIME(MIN(A.dt), ?) as first,
+                         DATETIME(MAX(A.dt), ?) as last
+                    FROM audit as A
+                   WHERE A.dt >= DATETIME(?, ?) AND A.dt <= DATETIME(?, ?)
+                GROUP BY A.user
+                ORDER BY cnt DESC, audituser ASC" . $this->limit;
+
+        if (!$withTopActions) {
+            $sql = "SELECT U.audituser as audituser,
+                           U.cnt as cnt,
+                           U.actions as actions,
+                           U.ips as ips,
+                           U.facilities as facilities,
+                           U.first as first,
+                           U.last as last
+                      FROM ($inner) as U
+                  ORDER BY U.cnt DESC, U.audituser ASC";
+            return $this->db->queryAll($sql, [
+                $this->tz, $this->tz, $this->from, $this->tzInv, $this->to, $this->tzInv,
+            ]);
+        }
+
+        $sql = "SELECT U.audituser as audituser,
                        U.cnt as cnt,
                        U.actions as actions,
                        U.ips as ips,
@@ -869,17 +915,8 @@ class Query
                               GROUP BY B.action
                               ORDER BY c DESC, B.action ASC
                                  LIMIT 3) as T) as topactions
-                  FROM (SELECT A.user as user,
-                               COUNT(*) as cnt,
-                               COUNT(DISTINCT A.action) as actions,
-                               COUNT(DISTINCT NULLIF(A.ip, '')) as ips,
-                               COUNT(DISTINCT A.facility) as facilities,
-                               DATETIME(MIN(A.dt), ?) as first,
-                               DATETIME(MAX(A.dt), ?) as last
-                          FROM audit as A
-                         WHERE A.dt >= DATETIME(?, ?) AND A.dt <= DATETIME(?, ?)
-                      GROUP BY A.user) as U
-              ORDER BY U.cnt DESC, audituser ASC" . $this->limit;
+                  FROM ($inner) as U
+              ORDER BY U.cnt DESC, U.audituser ASC";
         return $this->db->queryAll($sql, [
             $this->from, $this->tzInv, $this->to, $this->tzInv,
             $this->tz, $this->tz, $this->from, $this->tzInv, $this->to, $this->tzInv,

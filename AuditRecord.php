@@ -16,6 +16,12 @@ class AuditRecord
 {
     public const MAX_MESSAGE = 1000;
     public const MAX_DETAILS = 8000;
+    public const MAX_FACILITY = 64;
+    public const MAX_USER = 128;
+    public const MAX_IP = 64;
+    public const MAX_ACTION = 128;
+    public const MAX_SUBJECT = 255;
+    public const MAX_FILE = 255;
 
     /** detail values that mean "no user known" */
     protected const UNKNOWN_USERS = ['-', 'anonymous'];
@@ -61,14 +67,14 @@ class AuditRecord
 
         return [
             'dt' => (int)($data['datetime'] ?? time()),
-            'facility' => (string)($data['facility'] ?? ''),
-            'user' => $user,
-            'ip' => $ip,
-            'action' => $action,
-            'subject' => $subject,
+            'facility' => self::cap(self::oneLine((string)($data['facility'] ?? '')), self::MAX_FACILITY),
+            'user' => self::cap(self::oneLine($user), self::MAX_USER),
+            'ip' => self::cap(self::oneLine($ip), self::MAX_IP),
+            'action' => self::cap(self::oneLine($action), self::MAX_ACTION),
+            'subject' => self::cap(self::oneLine($subject), self::MAX_SUBJECT),
             'message' => self::cap($message, self::MAX_MESSAGE),
             'details' => self::cap($detailsText, self::MAX_DETAILS),
-            'file' => (string)($data['file'] ?? ''),
+            'file' => self::cap(self::oneLine((string)($data['file'] ?? '')), self::MAX_FILE),
             'line' => (int)($data['line'] ?? 0),
         ];
     }
@@ -125,13 +131,13 @@ class AuditRecord
 
     protected static function oneLine(string $text): string
     {
-        return trim(preg_replace('/[\r\n]+/', ' ', $text));
+        return trim((string)preg_replace('/[\x00-\x1F\x7F]+/', ' ', $text));
     }
 
     protected static function cap(string $text, int $max): string
     {
         if (strlen($text) <= $max) return $text;
-        return substr($text, 0, $max - 3) . '...';
+        return mb_strcut($text, 0, max(0, $max - 3), 'UTF-8') . '...';
     }
 
     /**

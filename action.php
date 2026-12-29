@@ -53,12 +53,17 @@ class action_plugin_statistics extends ActionPlugin
     {
         global $INPUT;
 
-        if (!defined('NOSESSION') && headers_sent() && session_status() !== PHP_SESSION_ACTIVE) {
+        if (defined('NOSESSION')) {
+            return;
+        }
+        if (headers_sent() && session_status() !== PHP_SESSION_ACTIVE) {
             return;
         }
 
         $session = $this->getSession();
-        $userAgent = $INPUT->server->str('HTTP_USER_AGENT');
+        $userAgent = \dokuwiki\plugin\statistics\Logger::normalizeUserAgent(
+            $INPUT->server->str('HTTP_USER_AGENT')
+        );
         $now = time();
 
         // load session id, reset if session is too old or user agent changed
@@ -66,11 +71,18 @@ class action_plugin_statistics extends ActionPlugin
         if ($now - (int)$session->get('time', 0) > 60 * 15) {
             $id = null;
         }
-        if ($userAgent != $session->get('user_agent', '')) {
+        $uaChanged = $userAgent !== (string)$session->get('user_agent', '');
+        if ($uaChanged) {
             $id = null;
         }
 
-        $uid = get_doku_pref('plgstats', bin2hex(random_bytes(16)));
+        $rawUid = get_doku_pref('plgstats', '');
+        if (is_string($rawUid) && preg_match('/^[0-9a-f]{32}$/', $rawUid)) {
+            $uid = $rawUid;
+        } else {
+            $uid = bin2hex(random_bytes(16));
+        }
+
         if ($id === null) {
             // generate a new session id if not set
             $id = bin2hex(random_bytes(16));
@@ -83,6 +95,9 @@ class action_plugin_statistics extends ActionPlugin
             $session->set('user_agent', $userAgent);
             $session->set('uid', $uid);
             $session->set('id', $id);
+            if ($uaChanged) {
+                $session->set('ua_parsed', null);
+            }
         } finally {
             if ($opened) $session->close();
         }
@@ -122,9 +137,13 @@ class action_plugin_statistics extends ActionPlugin
         } else {
             $type = 'C';
         }
-        /** @var helper_plugin_statistics $hlp */
-        $hlp = plugin_load('helper', 'statistics');
-        $hlp->getLogger()->logEdit($event->data[1] . ':' . $event->data[2], $type);
+        try {
+            /** @var helper_plugin_statistics $hlp */
+            $hlp = plugin_load('helper', 'statistics');
+            $hlp->getLogger()->logEdit($event->data[1] . ':' . $event->data[2], $type);
+        } catch (\Throwable $e) {
+            ErrorHandler::logException($e);
+        }
     }
 
     /**
@@ -132,9 +151,13 @@ class action_plugin_statistics extends ActionPlugin
      */
     public function logsearch(Event $event, $param)
     {
-        /** @var helper_plugin_statistics $hlp */
-        $hlp = plugin_load('helper', 'statistics');
-        $hlp->getLogger()->logSearch($event->data['query'], $event->data['highlight']);
+        try {
+            /** @var helper_plugin_statistics $hlp */
+            $hlp = plugin_load('helper', 'statistics');
+            $hlp->getLogger()->logSearch($event->data['query'], $event->data['highlight']);
+        } catch (\Throwable $e) {
+            ErrorHandler::logException($e);
+        }
     }
 
     /**
@@ -165,9 +188,13 @@ class action_plugin_statistics extends ActionPlugin
         }
         if (!$type) return;
 
-        /** @var helper_plugin_statistics $hlp */
-        $hlp = plugin_load('helper', 'statistics');
-        $hlp->getLogger()->logLogin($type, $user);
+        try {
+            /** @var helper_plugin_statistics $hlp */
+            $hlp = plugin_load('helper', 'statistics');
+            $hlp->getLogger()->logLogin($type, $user);
+        } catch (\Throwable $e) {
+            ErrorHandler::logException($e);
+        }
     }
 
     /**
@@ -176,9 +203,13 @@ class action_plugin_statistics extends ActionPlugin
     public function logregistration(Event $event, $param)
     {
         if ($event->data['type'] == 'create') {
-            /** @var helper_plugin_statistics $hlp */
-            $hlp = plugin_load('helper', 'statistics');
-            $hlp->getLogger()->logLogin('C', $event->data['params'][0]);
+            try {
+                /** @var helper_plugin_statistics $hlp */
+                $hlp = plugin_load('helper', 'statistics');
+                $hlp->getLogger()->logLogin('C', $event->data['params'][0]);
+            } catch (\Throwable $e) {
+                ErrorHandler::logException($e);
+            }
         }
     }
 
@@ -292,14 +323,18 @@ class action_plugin_statistics extends ActionPlugin
             $size = @filesize($event->data['file']);
         }
 
-        /** @var helper_plugin_statistics $hlp */
-        $hlp = plugin_load('helper', 'statistics');
-        $hlp->getLogger()->logMedia(
-            $event->data['media'],
-            $event->data['mime'],
-            !$event->data['download'],
-            $size
-        );
+        try {
+            /** @var helper_plugin_statistics $hlp */
+            $hlp = plugin_load('helper', 'statistics');
+            $hlp->getLogger()->logMedia(
+                $event->data['media'],
+                $event->data['mime'],
+                !$event->data['download'],
+                $size
+            );
+        } catch (\Throwable $e) {
+            ErrorHandler::logException($e);
+        }
     }
 
     /**
@@ -362,47 +397,80 @@ class action_plugin_statistics extends ActionPlugin
             return;
         }
 
-        $event->stopPropagation();
-        $event->preventDefault();
-
-        // these are the tables to be pruned
-        $tables = [
-            'edits',
-            'history',
-            'iplocation',
-            'logins',
-            'media',
-            'outlinks',
-            'pageviews',
-            'referers',
-            'search',
-            'sessions',
-        ];
-
-        /** @var helper_plugin_statistics $hlp */
-        $hlp = plugin_load('helper', 'statistics');
-        $db = $hlp->getDB();
-
-        $db->getPdo()->beginTransaction();
-        if ($retention > 0) {
-            foreach ($tables as $table) {
-                echo "Plugin Statistics: pruning $table" . DOKU_LF;
-                $db->exec(
-                    "DELETE FROM $table WHERE dt < datetime('now', '-$retention days')"
-                );
+        $lockFile = $touch . '.lock';
+        io_makeFileDir($lockFile);
+        $lockFp = @fopen($lockFile, 'c+');
+        if ($lockFp === false || !flock($lockFp, LOCK_EX | LOCK_NB)) {
+            if (is_resource($lockFp)) {
+                fclose($lockFp);
             }
+            return;
         }
-        if ($auditRetention > 0) {
-            echo "Plugin Statistics: pruning audit" . DOKU_LF;
-            $hlp->getAuditLog()->prune($auditRetention);
+
+        try {
+            clearstatcache(true, $touch);
+            if (file_exists($touch) && time() - filemtime($touch) < 24 * 3600) {
+                return;
+            }
+
+            $event->stopPropagation();
+            $event->preventDefault();
+
+            // these are the tables to be pruned
+            $tables = [
+                'edits',
+                'history',
+                'iplocation',
+                'logins',
+                'media',
+                'outlinks',
+                'pageviews',
+                'referers',
+                'search',
+                'sessions',
+            ];
+
+            /** @var helper_plugin_statistics $hlp */
+            $hlp = plugin_load('helper', 'statistics');
+            $db = $hlp->getDB();
+            $pdo = $db->getPdo();
+
+            $pdo->beginTransaction();
+            try {
+                if ($retention > 0) {
+                    foreach ($tables as $table) {
+                        echo "Plugin Statistics: pruning $table" . DOKU_LF;
+                        $db->exec(
+                            "DELETE FROM $table WHERE dt < datetime('now', '-$retention days')"
+                        );
+                    }
+                    // Clean up child rows since SQLite foreign_keys cascade is not enabled by default
+                    $db->exec('DELETE FROM searchwords WHERE sid NOT IN (SELECT id FROM search)');
+                    $db->exec('DELETE FROM campaigns WHERE session NOT IN (SELECT session FROM sessions)');
+                }
+                if ($auditRetention > 0) {
+                    echo "Plugin Statistics: pruning audit" . DOKU_LF;
+                    $hlp->getAuditLog()->prune($auditRetention);
+                }
+                $pdo->commit();
+            } catch (\Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $e;
+            }
+
+            echo "Plugin Statistics: Optimizing" . DOKU_LF;
+            $db->exec('PRAGMA optimize');
+
+            // touch the retention file to prevent multiple runs
+            io_saveFile($touch, dformat());
+        } catch (\Throwable $e) {
+            ErrorHandler::logException($e);
+        } finally {
+            flock($lockFp, LOCK_UN);
+            fclose($lockFp);
         }
-        $db->getPdo()->commit();
-
-        echo "Plugin Statistics: Optimizing" . DOKU_LF;
-        $db->exec('VACUUM');
-
-        // touch the retention file to prevent multiple runs
-        io_saveFile($touch, dformat());
     }
 
     /**

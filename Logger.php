@@ -14,6 +14,10 @@ use helper_plugin_statistics;
 
 class Logger
 {
+    public const MAX_UA = 512;
+    public const MAX_URL = 2048;
+    public const MAX_SHORT = 255;
+
     /** @var helper_plugin_statistics The statistics helper plugin instance */
     protected helper_plugin_statistics $hlp;
 
@@ -47,6 +51,9 @@ class Logger
     /** @var int|null The ID of the main access log entry if any */
     protected ?int $hit = null;
 
+    /** @var string|null Per-instance memoized IP hash after location resolution */
+    protected ?string $resolvedIpHash = null;
+
     // region lifecycle
 
     /**
@@ -63,32 +70,104 @@ class Logger
         $this->hlp = $hlp;
         $this->db = $this->hlp->getDB();
 
-        // FIXME if we already have a session, we should not re-parse the user agent
+        $ua = self::normalizeUserAgent($INPUT->server->str('HTTP_USER_AGENT'));
+        $parsed = $this->resolveUserAgent($ua);
 
-        $ua = trim($INPUT->server->str('HTTP_USER_AGENT'));
-        AbstractDeviceParser::setVersionTruncation(AbstractParser::VERSION_TRUNCATION_MAJOR);
-        $dd = new DeviceDetector($ua, ClientHints::factory($_SERVER));
-        $dd->discardBotInformation();
-        $dd->parse();
-
-        if ($dd->isFeedReader()) {
-            $this->uaType = 'feedreader';
-        } elseif ($dd->isBot()) {
+        if ($parsed['bot']) {
             $this->uaType = 'robot';
             // for now ignore bots
             throw new IgnoreException('Bot detected, not logging');
         }
 
+        $this->uaType = $parsed['type'];
         $this->uaAgent = $ua;
-        $this->uaName = $dd->getClient('name') ?: 'Unknown';
-        $this->uaVersion = $dd->getClient('version') ?: '0';
-        $this->uaPlatform = OperatingSystem::getOsFamily($dd->getOs('name')) ?: 'Unknown';
+        $this->uaName = $parsed['name'];
+        $this->uaVersion = $parsed['version'];
+        $this->uaPlatform = $parsed['platform'];
         $this->uid = $this->getUID();
         $this->session = $this->getSession();
 
         if (!$this->hlp->getConf('nousers')) {
             $this->user = $INPUT->server->str('REMOTE_USER', null, true);
         }
+    }
+
+    /**
+     * Resolve user agent attributes, reusing session cache when available
+     *
+     * @return array{agent: string, type: string, name: string, version: string, platform: string, bot: bool}
+     */
+    protected function resolveUserAgent(string $ua): array
+    {
+        $session = $this->hlp->getSession();
+        $cached = $session->get('ua_parsed');
+        if (
+            is_array($cached)
+            && ($cached['agent'] ?? null) === $ua
+            && isset($cached['type'], $cached['name'], $cached['version'], $cached['platform'], $cached['bot'])
+        ) {
+            return $cached;
+        }
+
+        $parsed = self::parseUserAgent($ua);
+
+        // Only write to an already-open session; never re-open a deliberately closed session
+        if (!defined('NOSESSION') && session_status() === PHP_SESSION_ACTIVE) {
+            $session->set('ua_parsed', $parsed);
+        }
+
+        return $parsed;
+    }
+
+    /**
+     * Normalize and cap a user agent string on a valid UTF-8 boundary
+     */
+    public static function normalizeUserAgent(string $ua): string
+    {
+        return self::capBytes(trim($ua), self::MAX_UA);
+    }
+
+    /**
+     * Parse a user agent string via DeviceDetector
+     *
+     * @return array{agent: string, type: string, name: string, version: string, platform: string, bot: bool}
+     */
+    public static function parseUserAgent(string $ua): array
+    {
+        $ua = self::normalizeUserAgent($ua);
+        AbstractDeviceParser::setVersionTruncation(AbstractParser::VERSION_TRUNCATION_MAJOR);
+        $dd = new DeviceDetector($ua, ClientHints::factory($_SERVER));
+        $dd->discardBotInformation();
+        $dd->parse();
+
+        $bot = false;
+        $type = 'browser';
+        if ($dd->isFeedReader()) {
+            $type = 'feedreader';
+        } elseif ($dd->isBot()) {
+            $type = 'robot';
+            $bot = true;
+        }
+
+        return [
+            'agent' => $ua,
+            'type' => $type,
+            'name' => $dd->getClient('name') ?: 'Unknown',
+            'version' => $dd->getClient('version') ?: '0',
+            'platform' => OperatingSystem::getOsFamily($dd->getOs('name')) ?: 'Unknown',
+            'bot' => $bot,
+        ];
+    }
+
+    /**
+     * Truncate a string to at most $max bytes on a UTF-8 boundary
+     */
+    protected static function capBytes(string $text, int $max): string
+    {
+        if (strlen($text) <= $max) {
+            return $text;
+        }
+        return mb_strcut($text, 0, $max, 'UTF-8');
     }
 
     /**
@@ -217,6 +296,10 @@ class Logger
 
         if (!$campaign && !$source && !$medium) return;
 
+        $campaign = $campaign !== null ? self::capBytes($campaign, self::MAX_SHORT) : null;
+        $source = $source !== null ? self::capBytes($source, self::MAX_SHORT) : null;
+        $medium = $medium !== null ? self::capBytes($medium, self::MAX_SHORT) : null;
+
         $this->db->exec(
             'INSERT OR IGNORE INTO campaigns (session, campaign, source, medium)
                   VALUES (?, ?, ?, ?)',
@@ -282,6 +365,22 @@ class Logger
     // region internal loggers called by the dispatchers
 
     /**
+     * Check whether a URL is a valid http(s) URL without ASCII control characters
+     */
+    public static function isAllowedHttpUrl(string $url): bool
+    {
+        if ($url === '' || preg_match('/[\x00-\x1F\x7F]/', $url)) {
+            return false;
+        }
+        $parts = parse_url($url);
+        if (!is_array($parts)) {
+            return false;
+        }
+        $scheme = strtolower($parts['scheme'] ?? '');
+        return ($scheme === 'http' || $scheme === 'https') && !empty($parts['host']);
+    }
+
+    /**
      * Log the given referer URL
      *
      * Note: we DO log empty referers. These are external accesses that did not provide a referer URL.
@@ -298,10 +397,13 @@ class Logger
      */
     public function logReferer($referer): ?int
     {
-        $referer = trim($referer);
+        $referer = self::capBytes(trim((string)$referer), self::MAX_URL);
 
         // do not log our own pages as referers (empty referer is OK though)
         if (!empty($referer)) {
+            if (!self::isAllowedHttpUrl($referer)) {
+                return null;
+            }
             $selfre = '^' . preg_quote(DOKU_URL, '/');
             if (preg_match("/$selfre/", $referer)) {
                 return null;
@@ -318,26 +420,34 @@ class Logger
     }
 
     /**
+     * Format an IP address for storage (honoring anonips)
+     */
+    protected function formatIpForStorage(string $ip): string
+    {
+        if ($this->hlp->getConf('anonips')) {
+            return md5($ip . strrev($ip)); // reversed IP as salt to avoid common rainbow tables
+        }
+        return $ip;
+    }
+
+    /**
      * Resolve IP to country/city and store in database
      *
+     * @param bool $resolveLocation When false, returns the storage IP/hash without GeoIP I/O
      * @return string The IP address as stored
      */
-    public function logIp(): string
+    public function logIp(bool $resolveLocation = true): string
     {
         $ip = clientIP(true);
+        $hash = $this->formatIpForStorage($ip);
+        $host = ''; // reverse DNS disabled - gethostbyaddr() times out (~8s) on IPv6 without PTR records
 
-        // anonymize the IP address for storage?
-        if ($this->hlp->getConf('anonips')) {
-            $hash = md5($ip . strrev($ip)); // we use the reversed IP as salt to avoid common rainbow tables
-            $host = '';
-        } else {
-            $hash = $ip;
-            $host = ''; // reverse DNS disabled - gethostbyaddr() times out (~8s) on IPv6 without PTR records
-
+        if (!$resolveLocation || $this->hlp->getConf('nolocation')) {
+            // if we don't resolve location data, we just return the IP address
+            return $hash;
         }
 
-        if ($this->hlp->getConf('nolocation')) {
-            // if we don't resolve location data, we just return the IP address
+        if ($this->resolvedIpHash === $hash) {
             return $hash;
         }
 
@@ -349,15 +459,30 @@ class Logger
                AND  dt > date('now', '-30 days')",
             $hash
         );
-        if ($result) return $hash; // already known and up-to-date
-
+        if ($result) {
+            $this->resolvedIpHash = $hash;
+            return $hash; // already known and up-to-date
+        }
 
         // resolve the IP address to location data
         try {
             $data = $this->hlp->resolveIP($ip);
         } catch (IpResolverException $e) {
             \dokuwiki\Logger::error('Statistics Plugin: ' . $e->getMessage(), $e->details);
+            if ($e->transient) {
+                // Memoize per-request so logPageView() doesn't retry inside the SQLite write tx,
+                // without persisting an empty 30-day row into iplocation
+                $this->resolvedIpHash = $hash;
+                return $hash;
+            }
             $data = [];
+        }
+
+        // Private/reserved IPs return [] without hitting geoip; avoid polluting iplocation
+        $publicFlags = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
+        if ($data === [] && filter_var($ip, FILTER_VALIDATE_IP, $publicFlags) === false) {
+            $this->resolvedIpHash = $hash;
+            return $hash;
         }
 
         $this->db->exec(
@@ -373,6 +498,7 @@ class Logger
             $host
         );
 
+        $this->resolvedIpHash = $hash;
         return $hash;
     }
 
@@ -390,7 +516,7 @@ class Logger
         $ip = $this->logIp(); // resolve the IP address
 
         $data = [
-            'page' => $INPUT->filter('cleanID')->str('p'),
+            'page' => self::capBytes($INPUT->filter('cleanID')->str('p'), self::MAX_SHORT),
             'ip' => $ip,
             'ref_id' => $this->logReferer($referer),
             'sx' => $INPUT->int('sx'),
@@ -423,9 +549,10 @@ class Logger
 
         if (!$INPUT->str('ol')) return;
 
-        $link = $INPUT->filter('trim')->str('ol');
+        $link = self::capBytes($INPUT->filter('trim')->str('ol'), self::MAX_URL);
+        if (!self::isAllowedHttpUrl($link)) return;
         $session = $this->session;
-        $page = $INPUT->filter('cleanID')->str('p');
+        $page = self::capBytes($INPUT->filter('cleanID')->str('p'), self::MAX_SHORT);
 
         $this->db->exec(
             'INSERT INTO outlinks (
@@ -451,13 +578,15 @@ class Logger
      */
     public function logMedia(string $media, string $mime, bool $inline, int $size): void
     {
-        [$mime1, $mime2] = explode('/', strtolower($mime));
+        $parts = explode('/', strtolower($mime), 2);
+        $mime1 = $parts[0];
+        $mime2 = $parts[1] ?? '';
         $inline = $inline ? 1 : 0;
 
 
         $data = [
             'media' => cleanID($media),
-            'ip' => $this->logIp(), // resolve the IP address
+            'ip' => $this->logIp(false),
             'session' => $this->session,
             'size' => $size,
             'mime1' => $mime1,
@@ -487,7 +616,7 @@ class Logger
         $data = [
             'page' => cleanID($page),
             'type' => $type,
-            'ip' => $this->logIp(), // resolve the IP address
+            'ip' => $this->logIp(false),
             'session' => $this->session
         ];
 
@@ -513,7 +642,7 @@ class Logger
 
         if (!$user) $user = $INPUT->server->str('REMOTE_USER');
 
-        $ip = clientIP(true);
+        $ip = $this->formatIpForStorage(clientIP(true));
 
         $this->db->exec(
             'INSERT INTO logins (
@@ -539,7 +668,7 @@ class Logger
 
         $sid = $this->db->exec(
             'INSERT INTO search (dt, ip, session, query) VALUES (CURRENT_TIMESTAMP, ?, ? , ?)',
-            $this->logIp(), // resolve the IP address
+            $this->logIp(false),
             $this->session,
             $query,
         );

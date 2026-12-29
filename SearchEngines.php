@@ -275,7 +275,7 @@ class SearchEngines
     protected function extractQuery(array $params, array $paramNames): ?string
     {
         foreach ($paramNames as $param) {
-            if (!empty($params[$param])) {
+            if (!empty($params[$param]) && is_string($params[$param])) {
                 $query = $this->cleanQuery($params[$param]);
                 if ($query) {
                     return $query;

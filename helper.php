@@ -133,17 +133,41 @@ class helper_plugin_statistics extends Plugin
      */
     public function resolveIP($ip)
     {
+        $ip = (string)$ip;
+        if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
+            throw new IpResolverException('Invalid IP address.');
+        }
+        // Skip local/private/reserved addresses without contacting the geoip service
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+            return [];
+        }
+
         $http = $this->httpClient ?: new DokuHTTPClient();
-        $http->timeout = 7;
-        $json = $http->get('http://geoip/lookup/city?ip=' . $ip);
+        $http->timeout = 2;
+        $http->proxy_host = '';
+        $http->max_redirect = 0;
+        $http->max_bodysize = 65536;
+        $json = $http->get('http://geoip/lookup/city?ip=' . rawurlencode($ip));
 
         if (!$json) {
-            throw new IpResolverException('Failed talk to geoip.');
+            throw new IpResolverException(
+                'Failed talk to geoip.',
+                ['status' => $http->status ?? 0, 'error' => $http->error ?? ''],
+                0,
+                null,
+                true
+            );
         }
         try {
             $data = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
         } catch (\JsonException $e) {
-            throw new IpResolverException('Failed to decode JSON from geoip.', $e->getTrace(), 0, $e);
+            throw new IpResolverException(
+                'Failed to decode JSON from geoip.',
+                ['error' => $e->getMessage()],
+                0,
+                $e,
+                true
+            );
         }
         if (!isset($data['Country'])) {
             throw new IpResolverException('Invalid geoip result for ' . $ip, $data);

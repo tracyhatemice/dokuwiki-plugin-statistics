@@ -78,7 +78,7 @@ class StatisticsGraph
             if ($top < $max) {
                 $data[$row[$key]] = $row['cnt'];
             } else {
-                $data['other'] += $row['cnt'];
+                $data['other'] = ($data['other'] ?? 0) + $row['cnt'];
             }
             $top++;
         }
@@ -395,7 +395,11 @@ class StatisticsGraph
      */
     protected function printGraph(string $name, string $type, array $data)
     {
-        $json = htmlspecialchars(json_encode($data), ENT_QUOTES, 'UTF-8');
+        $encoded = json_encode($data, JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($encoded === false) {
+            $encoded = '{}';
+        }
+        $json = htmlspecialchars($encoded, ENT_QUOTES, 'UTF-8');
         $tpl = '
         <chart-component
             width="%d"

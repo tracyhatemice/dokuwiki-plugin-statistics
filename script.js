@@ -136,8 +136,6 @@ class ChartComponent extends HTMLElement {
         const chartType = this.getAttribute('type');
         const data = JSON.parse(this.getAttribute('data'));
 
-        console.log('data', data);
-
         const canvas = document.createElement("canvas");
         canvas.height = this.getAttribute('height') || 300;
         canvas.width = this.getAttribute('width') || 300;
