@@ -9,6 +9,7 @@
  * @license    GPL 2 (http://www.gnu.org/licenses/gpl.html)
  * @author     Andreas Gohr <gohr@cosmocode.de>
  */
+use dokuwiki\plugin\statistics\Logger;
 use dokuwiki\plugin\statistics\IgnoreException;
 use dokuwiki\ErrorHandler;
 use dokuwiki\Session;
@@ -23,13 +24,13 @@ global $INPUT;
 $plugin = plugin_load('helper', 'statistics');
 
 // Populate cached DeviceDetector result once per session before closing the session and sending headers
-$ua = \dokuwiki\plugin\statistics\Logger::normalizeUserAgent($INPUT->server->str('HTTP_USER_AGENT'));
+$ua = Logger::normalizeUserAgent($INPUT->server->str('HTTP_USER_AGENT'));
 $pluginSession = $plugin->getSession();
 $cachedUa = $pluginSession->get('ua_parsed');
 if (!is_array($cachedUa) || ($cachedUa['agent'] ?? null) !== $ua) {
     $opened = $pluginSession->open();
     try {
-        $pluginSession->set('ua_parsed', \dokuwiki\plugin\statistics\Logger::parseUserAgent($ua));
+        $pluginSession->set('ua_parsed', Logger::parseUserAgent($ua));
     } finally {
         if ($opened) $pluginSession->close();
     }

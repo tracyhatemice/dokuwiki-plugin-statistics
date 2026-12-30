@@ -43,7 +43,7 @@ class Query
         try {
             $from = new \DateTime($from);
             $to = new \DateTime($to);
-        } catch (\Exception $e) {
+        } catch (\Exception) {
             $from = new \DateTime();
             $to = new \DateTime();
         }
@@ -959,7 +959,7 @@ class Query
                  WHERE A.dt >= DATETIME(?, ?) AND A.dt <= DATETIME(?, ?)
               GROUP BY A.user
               ORDER BY cnt DESC, user ASC
-                 LIMIT " . (int)$max;
+                 LIMIT " . $max;
         $users = array_column($this->db->queryAll($sql, $range), 'user');
 
         $sql = "SELECT A.facility || ':' || A.action as action, COUNT(*) as cnt
@@ -967,7 +967,7 @@ class Query
                  WHERE A.dt >= DATETIME(?, ?) AND A.dt <= DATETIME(?, ?)
               GROUP BY action
               ORDER BY cnt DESC, action ASC
-                 LIMIT " . (int)$max;
+                 LIMIT " . $max;
         $actions = array_column($this->db->queryAll($sql, $range), 'action');
 
         if (!$users || !$actions) {
@@ -1068,7 +1068,7 @@ class Query
                  WHERE A.dt >= DATETIME(?, ?) AND A.dt <= DATETIME(?, ?) $extra
               GROUP BY series
               ORDER BY cnt DESC, series ASC
-                 LIMIT " . (int)$max;
+                 LIMIT " . $max;
         $top = array_column($this->db->queryAll($sql, $params), 'series');
 
         $sql = "SELECT $TIME as time,
@@ -1100,7 +1100,7 @@ class Query
                   FROM audit as A
                  WHERE A.dt >= DATETIME(?, ?) AND A.dt <= DATETIME(?, ?)
               ORDER BY A.dt DESC, A.id DESC
-                 LIMIT " . (int)$limit;
+                 LIMIT " . $limit;
         return $this->db->queryAll($sql, [$this->tz, $this->from, $this->tzInv, $this->to, $this->tzInv]);
     }
 

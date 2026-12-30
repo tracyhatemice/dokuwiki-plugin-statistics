@@ -1,5 +1,6 @@
 <?php
 
+use dokuwiki\plugin\statistics\Logger;
 use dokuwiki\Extension\ActionPlugin;
 use dokuwiki\Extension\Event;
 use dokuwiki\Extension\EventHandler;
@@ -61,7 +62,7 @@ class action_plugin_statistics extends ActionPlugin
         }
 
         $session = $this->getSession();
-        $userAgent = \dokuwiki\plugin\statistics\Logger::normalizeUserAgent(
+        $userAgent = Logger::normalizeUserAgent(
             $INPUT->server->str('HTTP_USER_AGENT')
         );
         $now = time();
@@ -303,7 +304,7 @@ class action_plugin_statistics extends ActionPlugin
     protected function auditList(string $setting): array
     {
         $list = explode(',', (string)$this->getConf($setting));
-        $list = array_map('trim', $list);
+        $list = array_map(trim(...), $list);
         return array_values(array_filter($list, static fn($f) => $f !== ''));
     }
 
