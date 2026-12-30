@@ -524,7 +524,10 @@ class Query
               GROUP BY R.url
               ORDER BY cnt DESC, R.url" .
             $this->limit;
-        return $this->db->queryAll($sql, [$this->from, $this->tzInv, $this->to, $this->tzInv, $this->from, $this->tzInv]);
+        return $this->db->queryAll(
+            $sql,
+            [$this->from, $this->tzInv, $this->to, $this->tzInv, $this->from, $this->tzInv]
+        );
     }
 
     /**
