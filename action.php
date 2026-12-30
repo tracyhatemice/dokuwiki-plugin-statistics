@@ -53,7 +53,7 @@ class action_plugin_statistics extends ActionPlugin
     {
         global $INPUT;
 
-        if (defined('NOSESSION')) {
+        if (defined('NOSESSION') && !defined('DOKU_UNITTEST')) {
             return;
         }
         if (headers_sent() && session_status() !== PHP_SESSION_ACTIVE) {

@@ -552,6 +552,9 @@ PHP;
 
     public function testLoggerDoesNotReopenClosedSessionToWriteUaCache(): void
     {
+        if (defined('NOSESSION')) {
+            $this->markTestSkipped('NOSESSION is defined, there is no PHP session');
+        }
         $session = $this->helper->getSession();
         $session->open();
         $session->set('ua_parsed', null);

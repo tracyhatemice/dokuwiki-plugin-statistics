@@ -112,7 +112,7 @@ class Logger
         $parsed = self::parseUserAgent($ua);
 
         // Only write to an already-open session; never re-open a deliberately closed session
-        if (!defined('NOSESSION') && session_status() === PHP_SESSION_ACTIVE) {
+        if ((!defined('NOSESSION') || defined('DOKU_UNITTEST')) && session_status() === PHP_SESSION_ACTIVE) {
             $session->set('ua_parsed', $parsed);
         }
 
