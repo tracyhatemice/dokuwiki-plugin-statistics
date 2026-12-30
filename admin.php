@@ -1,6 +1,7 @@
 <?php
 
 // phpcs:disable PSR1.Methods.CamelCapsMethodName.NotCamelCaps
+use dokuwiki\plugin\statistics\Logger;
 use dokuwiki\Extension\AdminPlugin;
 use dokuwiki\plugin\statistics\Query;
 use dokuwiki\plugin\statistics\SearchEngines;
@@ -158,6 +159,7 @@ class admin_plugin_statistics extends AdminPlugin
     {
         $query = $this->hlp->getQuery();
         $query->setTimeFrame((string)$from, (string)$to);
+
         $normFrom = $query->getFromDate();
         $normTo = $query->getToDate();
 
@@ -570,6 +572,7 @@ class admin_plugin_statistics extends AdminPlugin
 
         $query = $this->hlp->getQuery();
         $query->setPagination($this->start, self::AUDIT_PAGE);
+
         $result = $query->$name();
 
         if (!$result) {
@@ -639,6 +642,7 @@ class admin_plugin_statistics extends AdminPlugin
 
         $query = $this->hlp->getQuery();
         $query->setPagination($this->start, self::AUDIT_PAGE);
+
         $result = $query->auditlog($this->filters);
 
         $this->html_audittable(array_slice($result, 0, self::AUDIT_PAGE));
@@ -794,7 +798,7 @@ class admin_plugin_statistics extends AdminPlugin
                     } else {
                         $label = hsc($display);
                     }
-                    if (\dokuwiki\plugin\statistics\Logger::isAllowedHttpUrl($rawUrl)) {
+                    if (Logger::isAllowedHttpUrl($rawUrl)) {
                         echo '<a href="' . hsc($rawUrl) . '" class="urlextern" rel="noopener noreferrer">';
                         echo $label;
                         echo '</a>';

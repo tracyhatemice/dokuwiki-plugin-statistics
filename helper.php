@@ -147,6 +147,7 @@ class helper_plugin_statistics extends Plugin
         $http->proxy_host = '';
         $http->max_redirect = 0;
         $http->max_bodysize = 65536;
+
         $json = $http->get('http://geoip/lookup/city?ip=' . rawurlencode($ip));
 
         if (!$json) {

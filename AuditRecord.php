@@ -87,7 +87,7 @@ class AuditRecord
      */
     protected static function parseDetails($details): array
     {
-        if ($details === null || $details === '' || $details === []) {
+        if (in_array($details, [null, '', []], true)) {
             return [[], ''];
         }
 
